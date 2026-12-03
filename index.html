@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ipari IoT Dashboard</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://unpkg.com/brain.js"></script>
+    <style>
+        /* --- ALAP BEÁLLÍTÁSOK ÉS VÁLTOZÓK --- */
+        :root {
+            --bg-color: #f4f7f6;
+            --card-bg: #ffffff;
+            --text-main: #2c3e50;
+            --text-muted: #7f8c8d;
+            --temp-color: #e74c3c;
+            --hum-color: #3498db;
+            --success: #2ecc71;
+            --alert-bg: #ffeaea;
+            --alert-border: #ff4d4d;
+            --relay-on: #0ea5e9;
+            --relay-on-bg: #e0f2fe;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-main);
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        h1 { margin-bottom: 5px; }
+        .status-bar { margin-bottom: 20px; font-weight: bold; }
+        #status { color: var(--temp-color); }
+
+        /* --- KPI KÁRTYÁK (Statisztika) --- */
+        .kpi-container {
+            display: flex;
+            gap: 20px;
+            margin-bottom: 30px;
+            width: 100%;
+            max-width: 1200px;
+            flex-wrap: wrap;
+        }
+
+        .kpi-card {
+            background: var(--card-bg);
+            padding: 20px;
+            border-radius: 12px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.05);
+            flex: 1;
+            min-width: 200px;
+            text-align: center;
+            border: 2px solid transparent;
+            transition: all 0.3s ease;
+        }
+
+        .kpi-card h3 { margin: 0 0 10px 0; color: var(--text-muted); font-size: 1.1rem; }
+        .kpi-value { font-size: 2.5rem; font-weight: bold; margin: 10px 0; }
+        .kpi-stats { font-size: 0.9rem; color: var(--text-muted); }
+        .kpi-alert-text { color: var(--temp-color); font-weight: bold; min-height: 20px; margin-top: 5px; }
+
+        /* Riasztás állapota (Vizuális figyelmeztetés) */
+        .kpi-card.alert {
+            background-color: var(--alert-bg);
+            border-color: var(--alert-border);
+            animation: pulse 1.5s infinite;
+        }
+
+        @keyframes pulse {
+            0% { box-shadow: 0 0 0 0 rgba(255, 77, 77, 0.4); }
+            70% { box-shadow: 0 0 0 10px rgba(255, 77, 77, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(255, 77, 77, 0); }
+        }
+
+        /* --- RELÉ AKTUÁTOR STÍLUSOK --- */
+        .kpi-card.relay-active {
+            background-color: var(--relay-on-bg);
+            border-color: var(--relay-on);
+        }
+
+        .relay-badge {
+            display: inline-block;
+            padding: 10px 18px;
+            border-radius: 25px;
+            font-weight: bold;
+            font-size: 1.1rem;
+            margin: 15px 0;
+            transition: all 0.3s ease;
+        }
+
+        .relay-on {
+            background-color: var(--relay-on);
+            color: #ffffff;
+            box-shadow: 0 0 12px rgba(14, 165, 233, 0.55);
+        }
+
+        .relay-off {
+            background-color: #95a5a6;
+            color: #ffffff;
+        }
+
+        /* --- VEZÉRLŐPULT ÉS GRAFIKONOK --- */
+        .controls { margin-bottom: 20px; }
+        button {
+            padding: 10px 20px; margin: 0 5px; border: none; border-radius: 6px;
+            background-color: var(--text-main); color: white; cursor: pointer;
+            font-weight: bold; transition: background 0.2s;
+        }
+        button:hover { background-color: #1a252f; }
+        
+        .dashboard-view {
+            display: flex;
+            justify-content: center;
+            gap: 30px;
+            flex-wrap: wrap;
+            width: 100%;
+            max-width: 1200px;
+        }
+
+        .chart-box {
+            background: white; padding: 20px; border-radius: 12px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.05); width: 500px;
+        }
+
+        /* Műszer nézet elrejtése alapból */
+        #gaugeView { display: none; }
+    </style>
+</head>
+<body>
+
+    <h1>IoT Monitorozó Központ</h1>
+    <div class="status-bar">Szerver kapcsolat: <span id="status">Lecsatlakozva</span></div>
+
+    <div class="kpi-container">
+        <div class="kpi-card" id="tempCard">
+            <h3>🌡️ Aktuális Hőmérséklet</h3>
+            <div class="kpi-value" style="color: var(--temp-color);"><span id="currentTemp">--</span> °C</div>
+            <div class="kpi-stats">
+                Átlag: <span id="avgTemp">--</span> °C | Min: <span id="minTemp">--</span> | Max: <span id="maxTemp">--</span>
+            </div>
+            <div class="kpi-alert-text" id="tempAlertText"></div>
+        </div>
+
+        <div class="kpi-card" id="humCard">
+            <h3>💧 Aktuális Páratartalom</h3>
+            <div class="kpi-value" style="color: var(--hum-color);"><span id="currentHum">--</span> %</div>
+            <div class="kpi-stats">
+                Átlag: <span id="avgHum">--</span> % | Min: <span id="minHum">--</span> | Max: <span id="maxHum">--</span>
+            </div>
+            <div class="kpi-alert-text" id="humAlertText"></div>
+        </div>
+
+        <div class="kpi-card" id="relayCard">
+            <h3>⚡ Hűtés (Relé Aktuátor)</h3>
+            <div id="relayStatus" class="relay-badge relay-off">⚪ KIKAPCSOLVA</div>
+            <div class="kpi-stats" id="relayDesc">Automatikus bekapcsolás 25.0 °C felett</div>
+            <div class="kpi-alert-text" id="relayModeText" style="color: var(--text-muted); font-size: 0.85rem; margin-top: 12px;">
+                Edge vezérlés: adatokra várva...
+            </div>
+        </div>
+
+        <div class="kpi-card" id="adviceCard">
+            <h3>🌍 Kinti Időjárás</h3>
+            
+            <div style="margin-bottom: 15px; display: flex; gap: 5px; justify-content: center;">
+                <input type="text" id="cityInput" value="Nyíregyháza" style="padding: 8px; border-radius: 6px; border: 1px solid #ccc; width: 130px; font-size: 0.9rem;">
+                <button onclick="changeCity()" style="padding: 8px 12px; margin: 0; font-size: 0.9rem;">OK</button>
+            </div>
+
+            <div class="kpi-value" style="color: #f39c12;"><span id="outTemp">--</span> °C</div>
+            <div class="kpi-stats">Város: <span id="cityNameLabel">Nyíregyháza</span></div>
+            <div class="kpi-alert-text" id="adviceText" style="color: #2c3e50; margin-top: 15px;">Adatokra várva...</div>
+        </div>
+
+        <div class="kpi-card" id="aiCard" style="border-color: #9b59b6; transition: background 0.3s;">
+            <h3>🧠 AI Neurális Hálózat</h3>
+            <div class="kpi-value" style="color: #9b59b6;"><span id="aiFutureTemp">--</span> °C</div>
+            <div class="kpi-stats">Jósolt érték a következő mérésre</div>
+            <div style="font-size: 0.85rem; color: #7f8c8d; margin-top: 15px; text-align: left; padding-left: 10px;">
+                Tanulási hiba (Loss): <span id="aiLoss" style="font-weight: bold; color: var(--text-main);">--</span><br>
+                Állapot: <span id="aiStatus" style="font-weight: bold; color: #e74c3c;">Adatgyűjtés...</span>
+            </div>
+        </div>
+    </div>
+
+    <div class="controls">
+        <button onclick="setChartType('line')">📈 Vonaldiagram</button>
+        <button onclick="setChartType('bar')">📊 Oszlopdiagram</button>
+        <button onclick="toggleGaugeView(true)">🧭 Műszer (Kör) nézet</button>
+        <button onclick="toggleGaugeView(false)">🔙 Vissza az előzményekhez</button>
+    </div>
+
+    <div class="dashboard-view" id="historyView">
+        <div class="chart-box"><canvas id="tempChart"></canvas></div>
+        <div class="chart-box"><canvas id="humChart"></canvas></div>
+    </div>
+
+    <div class="dashboard-view" id="gaugeView">
+        <div class="chart-box"><canvas id="tempGauge"></canvas></div>
+        <div class="chart-box"><canvas id="humGauge"></canvas></div>
+    </div>
+
+    <script>
+        // --- VÁLTOZÓK A STATISZTIKÁHOZ ÉS MEMÓRIÁHOZ ---
+        const MAX_DATAPOINTS = 20; // Maximum ennyi adatot mutatunk az idővonalon
+        let tempSum = 0, humSum = 0, readingsCount = 0;
+        let tempMin = 100, tempMax = -100, humMin = 100, humMax = 0;
+
+        // --- GRAFIKONOK INICIALIZÁLÁSA ---
+        const commonOptions = { responsive: true, animation: { duration: 300 } };
+
+        // Történeti grafikonok (Hőmérséklet és Páratartalom)
+        const tempChart = new Chart(document.getElementById('tempChart'), {
+            type: 'line',
+            data: { labels: [], datasets: [{ label: 'Hőmérséklet (°C)', borderColor: '#e74c3c', backgroundColor: 'rgba(231, 76, 60, 0.2)', data: [] }] },
+            options: { ...commonOptions, scales: { y: { suggestedMin: 15, suggestedMax: 35 } } }
+        });
+
+        const humChart = new Chart(document.getElementById('humChart'), {
+            type: 'line',
+            data: { labels: [], datasets: [{ label: 'Páratartalom (%)', borderColor: '#3498db', backgroundColor: 'rgba(52, 152, 219, 0.2)', data: [] }] },
+            options: { ...commonOptions, scales: { y: { suggestedMin: 30, suggestedMax: 70 } } }
+        });
+
+        // Műszer (Gauge / Doughnut) grafikonok
+        const gaugeOptions = { responsive: true, rotation: -90, circumference: 180, cutout: '75%', animation: { duration: 0 } };
+        
+        const tempGauge = new Chart(document.getElementById('tempGauge'), {
+            type: 'doughnut',
+            data: { labels: ['Aktuális', 'Maradék'], datasets: [{ data: [0, 50], backgroundColor: ['#e74c3c', '#ecf0f1'], borderWidth: 0 }] },
+            options: { ...gaugeOptions, plugins: { title: { display: true, text: 'Hőmérséklet Műszer (Max 50°C)' } } }
+        });
+
+        const humGauge = new Chart(document.getElementById('humGauge'), {
+            type: 'doughnut',
+            data: { labels: ['Aktuális', 'Maradék'], datasets: [{ data: [0, 100], backgroundColor: ['#3498db', '#ecf0f1'], borderWidth: 0 }] },
+            options: { ...gaugeOptions, plugins: { title: { display: true, text: 'Páratartalom Műszer (Max 100%)' } } }
+        });
+
+        // --- FUNKCIÓK: NÉZETVÁLTÁS ---
+        function setChartType(type) {
+            tempChart.config.type = type;
+            humChart.config.type = type;
+            tempChart.update();
+            humChart.update();
+        }
+
+        function toggleGaugeView(showGauge) {
+            document.getElementById('historyView').style.display = showGauge ? 'none' : 'flex';
+            document.getElementById('gaugeView').style.display = showGauge ? 'flex' : 'none';
+        }
+
+        // --- RELÉ ÁLLAPOT FRISSÍTÉSE ---
+        function updateRelayCard(isActive) {
+            const relayCard = document.getElementById('relayCard');
+            const relayStatus = document.getElementById('relayStatus');
+            const relayDesc = document.getElementById('relayDesc');
+            const relayModeText = document.getElementById('relayModeText');
+
+            if (isActive) {
+                relayCard.classList.add('relay-active');
+                relayStatus.innerText = "❄️ AKTÍV (BE)";
+                relayStatus.className = "relay-badge relay-on";
+                relayDesc.innerText = "Hőmérséklet > 25.0 °C – Hűtés fut";
+                relayModeText.innerText = "⚡ ESP32 relé kimenet bekapcsolva";
+                relayModeText.style.color = "var(--relay-on)";
+            } else {
+                relayCard.classList.remove('relay-active');
+                relayStatus.innerText = "⚪ KIKAPCSOLVA";
+                relayStatus.className = "relay-badge relay-off";
+                relayDesc.innerText = "Hőmérséklet ideális (≤ 25.0 °C)";
+                relayModeText.innerText = "✅ Lokális (Edge) felügyelet aktív";
+                relayModeText.style.color = "var(--success)";
+            }
+        }
+
+        // --- WEBSOCKET LOGIKA (Automatikus Újracsatlakozással) ---
+        let ws; 
+        const statusEl = document.getElementById('status');
+        
+        const serverIp = "Keninger-MacBook-Air.local"; 
+        const serverPort = "8080";
+
+        function connectWebSocket() {
+            console.log("Próbálkozás a szerverhez csatlakozásra...");
+            ws = new WebSocket(`ws://${serverIp}:${serverPort}`);
+
+            ws.onopen = () => {
+                statusEl.innerText = "Csatlakoztatva";
+                statusEl.style.color = "var(--success)";
+                console.log("Sikeresen csatlakozva a WebSocket szerverhez!");
+            };
+
+            ws.onclose = () => {
+                statusEl.innerText = "Szerver nem elérhető, újracsatlakozás 3mp múlva...";
+                statusEl.style.color = "var(--alert-border)";
+                console.log("A kapcsolat megszakadt! Újracsatlakozás 3 másodperc múlva...");
+                
+                // 3 másodperc múlva automatikusan újrapróbálja a csatlakozást
+                setTimeout(connectWebSocket, 3000);
+            };
+
+            ws.onerror = (error) => {
+                console.error("WebSocket hiba történt:", error);
+                ws.close(); 
+            };
+
+            ws.onmessage = (event) => {
+                try {
+                    const data = JSON.parse(event.data);
+                    
+                    if (data.type === 'sensor_data') {
+                        const now = new Date();
+                        const timeString = now.toLocaleTimeString('hu-HU');
+                        const t = data.temperature;
+                        const h = data.humidity;
+
+                        currentInsideTemp = t; // Eltároljuk a benti adatot
+                        updateSmartAdvice();   // Frissítjük az okos tanácsot
+
+                        runAIPrediction(t); // Megetetjük az AI-t a legfrissebb adattal!
+
+                        // Relé (aktuátor) állapotának frissítése
+                        if (typeof data.relay !== 'undefined') {
+                            updateRelayCard(Boolean(data.relay));
+                        }
+
+                        // 1. Statisztikák számolása
+                        readingsCount++;
+                        tempSum += t; humSum += h;
+                        if(t < tempMin) tempMin = t; if(t > tempMax) tempMax = t;
+                        if(h < humMin) humMin = h; if(h > humMax) humMax = h;
+
+                        // 2. KPI Kártyák frissítése a DOM-ban
+                        document.getElementById('currentTemp').innerText = t.toFixed(1);
+                        document.getElementById('avgTemp').innerText = (tempSum / readingsCount).toFixed(1);
+                        document.getElementById('minTemp').innerText = tempMin.toFixed(1);
+                        document.getElementById('maxTemp').innerText = tempMax.toFixed(1);
+
+                        document.getElementById('currentHum').innerText = h.toFixed(1);
+                        document.getElementById('avgHum').innerText = (humSum / readingsCount).toFixed(1);
+                        document.getElementById('minHum').innerText = humMin.toFixed(1);
+                        document.getElementById('maxHum').innerText = humMax.toFixed(1);
+
+                        // 3. Vizuális Riasztás Logika (Határérték: 25 fok felett)
+                        const tempCard = document.getElementById('tempCard');
+                        const tempAlertText = document.getElementById('tempAlertText');
+                        if (t >= 25.0) {
+                            tempCard.classList.add('alert');
+                            tempAlertText.innerText = "⚠️ Figyelem: Túl magas hőmérséklet!";
+                        } else {
+                            tempCard.classList.remove('alert');
+                            tempAlertText.innerText = "";
+                        }
+
+                        // 4. Történeti Grafikonok (Vonal/Oszlop) frissítése
+                        tempChart.data.labels.push(timeString);
+                        tempChart.data.datasets[0].data.push(t);
+                        humChart.data.labels.push(timeString);
+                        humChart.data.datasets[0].data.push(h);
+
+                        if (tempChart.data.labels.length > MAX_DATAPOINTS) {
+                            tempChart.data.labels.shift();
+                            tempChart.data.datasets[0].data.shift();
+                            humChart.data.labels.shift();
+                            humChart.data.datasets[0].data.shift();
+                        }
+                        tempChart.update();
+                        humChart.update();
+
+                        // 5. Műszer (Kör) grafikonok frissítése
+                        tempGauge.data.datasets[0].data = [t, 50 - t]; // Max 50 fokhoz viszonyítva
+                        humGauge.data.datasets[0].data = [h, 100 - h]; // Max 100%-hoz viszonyítva
+                        tempGauge.update();
+                        humGauge.update();
+                    }
+                } catch (e) { console.error("Hiba az adat feldolgozásakor:", e); }
+            };
+        }
+
+        // --- DINAMIKUS OKOSOTTHON TANÁCSADÓ LOGIKA ---
+        let currentInsideTemp = null; 
+        let currentOutsideTemp = null;
+        // Alapértelmezett koordináták (Nyíregyháza)
+        let currentLat = 47.9554;
+        let currentLon = 21.7167;
+
+        // 1. Gombnyomásra lefutó funkció: Városnév alapján koordináták lekérése
+        async function changeCity() {
+            const cityName = document.getElementById('cityInput').value.trim();
+            if (!cityName) return;
+
+            document.getElementById('adviceText').innerText = "Város keresése...";
+
+            try {
+                // Ingyenes mDNS/Geocoding API meghívása
+                const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityName)}&count=1&language=hu&format=json`;
+                const response = await fetch(geoUrl);
+                const data = await response.json();
+
+                if (data.results && data.results.length > 0) {
+                    const result = data.results[0];
+                    currentLat = result.latitude;
+                    currentLon = result.longitude;
+                    
+                    // Frissítjük a kijelzőn a város nevét (és az országot, ha pontosítani kell)
+                    document.getElementById('cityNameLabel').innerText = `${result.name} (${result.country || ''})`;
+                    
+                    // Azonnal lekérjük az új város időjárását
+                    await fetchOutsideWeather();
+                } else {
+                    document.getElementById('adviceText').innerText = "❌ A várost nem találom.";
+                }
+            } catch (error) {
+                console.error("Hiba a város keresésekor:", error);
+                document.getElementById('adviceText').innerText = "❌ Keresési hiba történt.";
+            }
+        }
+
+        // 2. Időjárás lekérése a megadott koordináták alapján
+        async function fetchOutsideWeather() {
+            try {
+                const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${currentLat}&longitude=${currentLon}&current_weather=true`;
+                const response = await fetch(weatherUrl);
+                const data = await response.json();
+                
+                currentOutsideTemp = data.current_weather.temperature;
+                document.getElementById('outTemp').innerText = currentOutsideTemp.toFixed(1);
+                
+                // Tanács frissítése
+                updateSmartAdvice();
+            } catch (error) {
+                console.error("Hiba az API lekérésekor:", error);
+                document.getElementById('adviceText').innerText = "❌ Hiba az API kapcsolatban.";
+            }
+        }
+
+        // 3. Az automatikus döntéshozatali algoritmus
+        function updateSmartAdvice() {
+            if (currentOutsideTemp === null || currentInsideTemp === null) return;
+            
+            const adviceEl = document.getElementById('adviceText');
+            const cardEl = document.getElementById('adviceCard');
+
+            if (currentOutsideTemp < 15 && currentInsideTemp < 21) {
+                adviceEl.innerText = "❄️ Fűts be! Kint hideg van, és bent is hűl a levegő.";
+                cardEl.style.backgroundColor = "#e0f7fa"; 
+            } else if (currentOutsideTemp > 25 && currentInsideTemp > 25) {
+                adviceEl.innerText = "🔥 Kapcsold be a klímát! Kint és bent is túl meleg van.";
+                cardEl.style.backgroundColor = "#ffebee"; 
+            } else if (currentOutsideTemp < currentInsideTemp && currentInsideTemp > 24) {
+                adviceEl.innerText = "🌬️ Nyiss ablakot! Kint hűvösebb van, érdemes szellőztetni!";
+                cardEl.style.backgroundColor = "#e8f5e9"; 
+            } else {
+                adviceEl.innerText = "✅ Minden ideális, a rendszer pihen.";
+                cardEl.style.backgroundColor = "var(--card-bg)"; 
+            }
+        }
+
+        // --- AI PREDIKTÍV ANALITIKA (Brain.js LSTM Neurális Hálózat) ---
+        
+        // 1. Létrehozzuk a Neurális Hálózatot
+        const net = new brain.recurrent.LSTMTimeStep({
+            inputSize: 1,
+            hiddenLayers: [10], // 10 rejtett "neuron"
+            outputSize: 1
+        });
+        
+        let aiTrainingData = [];
+        let isTraining = false;
+
+        function runAIPrediction(currentTemp) {
+            // Betöltjük a legújabb adatot a memóriába
+            aiTrainingData.push(currentTemp);
+            
+            // Csak az utolsó 10 adatot tartjuk meg, hogy gyors legyen a tanulás
+            if (aiTrainingData.length > 10) {
+                aiTrainingData.shift();
+            }
+
+            // Kell legalább 5 adat, hogy mintát lásson
+            if (aiTrainingData.length < 5) {
+                document.getElementById('aiStatus').innerText = `Adatgyűjtés (${aiTrainingData.length}/5)...`;
+                return;
+            }
+
+            if (isTraining) return; // Ha épp tanul, nem zavarjuk
+            isTraining = true;
+
+            document.getElementById('aiStatus').innerText = "🔄 Hálózat tanítása...";
+            document.getElementById('aiStatus').style.color = "#f39c12";
+
+            // Kicsit késleltetjük, hogy a böngésző grafikája ne fagyjon le
+            setTimeout(() => {
+                let latestLoss = 0;
+                
+                // 2. Az AI betanítása az eddigi adatokon
+                net.train([aiTrainingData], {
+                    iterations: 50, // Hányszor fusson át az adatokon
+                    errorThresh: 0.005,
+                    log: (details) => {
+                        // Kinyerjük a hibaarányt a logból (pl. "iterations: 10, training error: 0.012")
+                        const match = details.match(/error:\s([0-9.]+)/);
+                        if (match) latestLoss = parseFloat(match[1]);
+                    },
+                    logPeriod: 10
+                });
+
+                // 3. Jövőbeli érték megjóslása
+                const nextTemp = net.run(aiTrainingData);
+
+                // 4. Eredmények kiírása a képernyőre
+                document.getElementById('aiFutureTemp').innerText = nextTemp.toFixed(2);
+                document.getElementById('aiLoss').innerText = latestLoss.toFixed(4);
+
+                // 5. Anomália Detektálás (A vizuális Show)
+                const aiCardEl = document.getElementById('aiCard');
+                if (latestLoss > 0.05) {
+                    // Ha a hibaarány hirtelen megnő, a modell "sokkot" kapott (pl. ráleheltél)
+                    document.getElementById('aiStatus').innerText = "⚠️ Anomália! Újratanulás...";
+                    document.getElementById('aiStatus').style.color = "#e74c3c";
+                    aiCardEl.style.backgroundColor = "#ffebee"; // Pirosas háttér
+                } else {
+                    // Nyugalmi állapot
+                    document.getElementById('aiStatus').innerText = "✅ Stabil AI Modell";
+                    document.getElementById('aiStatus').style.color = "#2ecc71";
+                    aiCardEl.style.backgroundColor = "var(--card-bg)"; // Vissza az alapra
+                }
+
+                isTraining = false;
+            }, 10);
+        }
+
+        // Első indítás (Nyíregyháza) az oldal betöltésekor
+        fetchOutsideWeather();
+        // 10 percenként frissít a háttérben
+        setInterval(fetchOutsideWeather, 10 * 60 * 1000);
+
+        // Első indítás a weblap betöltésekor
+        connectWebSocket();
+    </script>
+</body>
+</html>
